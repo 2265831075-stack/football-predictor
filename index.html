@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>足球预测</title>
+<style>
+  body{font-family:-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:16px;background:#f9fafb;color:#111}
+  h1{font-size:20px}
+  select,button,textarea{font-size:16px;padding:8px;margin:4px 0;width:100%;box-sizing:border-box;border-radius:8px;border:1px solid #ddd}
+  button{background:#2563eb;color:#fff;border:none;font-weight:bold}
+  button:disabled{background:#9ca3af}
+  .bar{background:#e5e7eb;height:22px;border-radius:11px;margin:4px 0;overflow:hidden}
+  .bar>div{height:22px;color:#fff;font-size:12px;line-height:22px;padding-left:8px;box-sizing:border-box;white-space:nowrap}
+  .card{background:#fff;border-radius:12px;padding:14px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .rec{padding:10px;border-radius:8px;margin:8px 0;font-weight:bold}
+  .rec-yes{background:#ecfdf5;color:#047857;border:1px solid #10b981}
+  .rec-no{background:#fef2f2;color:#b91c1c;border:1px solid #ef4444}
+  .slider-row{display:flex;align-items:center;gap:8px;font-size:13px;margin:2px 0}
+  .slider-row span:first-child{width:130px}
+  input[type=range]{flex:1}
+</style>
+</head>
+<body>
+<h1>⚽ 足球预测（概率+依据）</h1>
+<div class="card">
+  <select id="home"><option value="">选择主队</option></select>
+  <select id="away"><option value="">选择客队</option></select>
+  <button id="go" onclick="predict()">预测</button>
+  <div id="status" style="font-size:13px;color:#888;margin-top:8px"></div>
+</div>
+<div id="result"></div>
+
+<div class="card">
+  <h3 style="font-size:15px;margin-top:0">人情/场外因素（可选）</h3>
+  <div id="sliders"></div>
+  <textarea id="notes" placeholder="吃瓜新闻/依据（可选）" rows="2"></textarea>
+</div>
+
+<script>
+const API = "https://你的后端网址";  // ← 第4步改这里
+const SLIDERS=[
+  ["friendly_relation","两队关系好/默契球"],
+  ["relegation_help","保级送分可能"],
+  ["revenge","历史恩怨/复仇"],
+  ["derby","德比战"],
+  ["manager_conflict","主帅矛盾"],
+  ["dressing_room","更衣室/欠薪"],
+  ["star_unhappy","核心闹转会"],
+  ["media_distraction","负面新闻干扰"],
+  ["motivation","战意差异"],
+  ["fixture_congestion","赛程疲劳"],
+  ["travel_fatigue","长途客场"],
+];
+const soft={};
+SLIDERS.forEach(([k,l])=>{
+  soft[k]=0;
+  const row=document.createElement("div");row.className="slider-row";
+  row.innerHTML=`<span>${l}</span><input type="range" min="-3" max="3" step="0.5" value="0" oninput="soft['${k}']=+this.value"><b>0</b>`;
+  const input=row.querySelector("input");const b=row.querySelector("b");
+  input.addEventListener("input",()=>{b.textContent=input.value;});
+  document.getElementById("sliders").appendChild(row);
+});
+
+fetch(API+"/teams").then(r=>r.json()).then(t=>{
+  ["home","away"].forEach(id=>{
+    const sel=document.getElementById(id);
+    t.forEach(n=>{const o=document.createElement("option");o.value=n;o.textContent=n;sel.appendChild(o);});
+  });
+  document.getElementById("status").textContent=`已加载 ${t.length} 支球队`;
+}).catch(e=>{
+  document.getElementById("status").textContent="球队加载失败，检查后端网址是否正确";
+});
+
+async function predict(){
+  const home=document.getElementById("home").value,away=document.getElementById("away").value;
+  if(!home||!away||home===away){alert("请选择不同的两队");return;}
+  document.getElementById("go").disabled=true;
+  document.getElementById("status").textContent="预测中...";
+  const body={home,away,soft:{...soft,notes:document.getElementById("notes").value,source_confidence:document.getElementById("notes").value?0.7:0.3}};
+  try{
+    const r=await fetch(API+"/predict",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const d=await r.json();
+    if(d.error){document.getElementById("status").textContent=d.error;document.getElementById("go").disabled=false;return;}
+    render(d);
+    document.getElementById("status").textContent="";
+  }catch(e){document.getElementById("status").textContent="请求失败:"+e.message;}
+  document.getElementById("go").disabled=false;
+}
+
+function Bar(label,v,color){
+  return `<div style="font-size:13px;margin-top:6px">${label} ${(v*100).toFixed(1)}%</div>
+    <div class="bar"><div style="width:${v*100}%;background:${color}">${(v*100).toFixed(0)}%</div></div>`;
+}
+
+function render(d){
+  const p=d.probability,a=d.adjusted,g=d.goals;
+  const recHtml=`<div class="rec ${d.recommend?'rec-yes':'rec-no'}">
+    ${d.recommend?'✅ 推荐：'+d.pick:'⚠ 不建议下结论（势均力敌）'}
+    <div style="font-size:12px;font-weight:normal">置信 ${(d.confidence*100).toFixed(0)}% · 与次选差 ${(d.margin*100).toFixed(0)}%</div>
+  </div>`;
+  let softHtml="";
+  if(d.soft_note || Math.abs(a.home-p.home)>0.001){
+    softHtml=`<div style="font-size:13px;color:#b45309;margin-top:8px">
+      场外修正后：主胜${(a.home*100).toFixed(0)}% / 平${(a.draw*100).toFixed(0)}% / 客胜${(a.away*100).toFixed(0)}%
+      ${d.soft_note?'<br>依据：'+d.soft_note:''}</div>`;
+  }
+  document.getElementById("result").innerHTML=`
+  <div class="card">
+    <h2 style="font-size:16px;margin:0 0 8px">${d.match.home} vs ${d.match.away}</h2>
+    ${recHtml}
+    ${Bar("主胜",p.home,"#2563eb")}
+    ${Bar("平局",p.draw,"#9ca3af")}
+    ${Bar("客胜",p.away,"#dc2626")}
+    ${softHtml}
+    <h3 style="font-size:14px;margin:14px 0 4px">进球预测</h3>
+    <div style="font-size:13px">期望进球：主 ${g.lambda_home} / 客 ${g.lambda_away}</div>
+    <div style="font-size:13px">大2.5球概率 ${(g.p_over25*100).toFixed(0)}%</div>
+    <div style="font-size:13px">最可能比分：${g.scores.map(s=>s.h+"-"+s.a+"("+(s.p*100).toFixed(0)+"%)").join("  ")}</div>
+  </div>`;
+}
+</script>
+</body>
+</html>
